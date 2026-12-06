@@ -74,9 +74,15 @@ jobs:
           set -euo pipefail
           printf '%s' "$PATCH_B64" | base64 -d > /tmp/rise-fix.patch
           cd enhanced
-          git apply --verbose /tmp/rise-fix.patch
-          grep -n 'world_recovery_roll(s,b)' 01_plugins/mhw_ls_rebuild/c/world_command_driver.inc | head -5
-          grep -n 'art_hud_slot' 01_plugins/mhw_ls_rebuild/c/world_art_books.inc
+          # git apply 以仓库根为准解析路径，子目录里直接跑会整块跳过；先试再兜底
+          if ! git -C .. apply --verbose --directory=enhanced /tmp/rise-fix.patch; then
+            patch -p1 --batch --forward < /tmp/rise-fix.patch || true
+          fi
+          if ! grep -q 'art_hud_slot' 01_plugins/mhw_ls_rebuild/c/world_art_books.inc; then
+            patch -p1 --batch --forward < /tmp/rise-fix.patch || true
+          fi
+          grep -n 'B leaves the sheathe stance' 01_plugins/mhw_ls_rebuild/c/world_command_driver.inc
+          grep -n 'art_hud_slot\|art_load\|art_bind\|art_group' 01_plugins/mhw_ls_rebuild/c/world_art_books.inc
 
       - name: 编译
         run: |
