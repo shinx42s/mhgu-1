@@ -1,65 +1,43 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# 荒野太刀 v0.3.105 · 60 FPS 登龙丢伤害 — 云端编译
-#
-# 放进任意 GitHub 仓库的 .github/workflows/build.yml，Actions 会自动：
-#   1) 从上游 zeta233/MHGU-Wilds-Long-Sword 拉取 tag v0.3.105（与你手上的 nro 同源）
-#   2) 打上 60FPS 登龙修复补丁
-#   3) 用 Rust nightly + ARM GCC 编译出 mhw_ls_rebuild.nro
-# 本地不需要安装任何编译环境。
+# 世界风格太刀 v1.4.32-Recomp · 特殊纳刀 B 翻滚修复 + 狩技栏诊断
+# 放进任意 GitHub 仓库的 .github/workflows/build.yml 即可云端编译（本地零安装）
 # ─────────────────────────────────────────────────────────────────────────────
-name: build-helm-60fps-fix
+name: build-rise-fix
 
 on:
   push:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
-  UPSTREAM: https://github.com/zeta233/MHGU-Wilds-Long-Sword
-  TAG: v0.3.105
-  # 作者 BUILD.md 验证过的 nightly；固定下来避免新版 nightly 破坏旧 target spec
+  UPSTREAM: https://github.com/Akumi-xu/MHGU-World-Style-Long-Sword-Rise-Moveset-Port
+  TAG: v1.4.32-Recomp
+  RELEASE_ZIP: https://github.com/Akumi-xu/MHGU-World-Style-Long-Sword-Rise-Moveset-Port/releases/download/v1.4.32-Recomp/MHGU-World-Style-Long-Sword-Rise-Port-Enhanced_v1.4.32-Recomp.zip
   RUSTUP_TOOLCHAIN: nightly-2026-10-24
   CARGO_TERM_COLOR: always
-  # v0.3.105 的构建开关（与作者 scripts/build.ps1 一致）
   ML_WORLD_COMBAT: "1"
   ML_WORLD_INPUT_VM: "1"
   ML_WORLD_PRESENTATION: "1"
-  ML_WILDS_MOVES: "1"
+  ML_WORLD_STYLE_ENHANCED: "1"
 
 jobs:
   build:
-    name: ${{ matrix.platform }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Recomp        # Windows MHGU Recomp
-            runtime: "1"
-          - platform: Android       # Android Recomp
-            runtime: android
-          - platform: Switch        # Switch Atmosphère / Eden
-            runtime: "0"
-    env:
-      ML_RECOMP_RUNTIME: ${{ matrix.runtime }}
-
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 拉取上游 v0.3.105 源码
+      - name: 拉取上游 v1.4.32-Recomp 源码
         run: |
           set -euo pipefail
           git remote add upstream "$UPSTREAM" 2>/dev/null || true
           git fetch --depth 1 upstream "refs/tags/$TAG"
           git checkout --force FETCH_HEAD
           echo "HEAD: $(git rev-parse HEAD)"
-          git --no-pager log -1 --format='%H %s'
-          test -f integration/Cargo.toml
-          grep -n 'mhgu-forge' integration/Cargo.toml
+          test -f enhanced/01_plugins/mhw_ls_rebuild/Cargo.toml
 
       - name: 安装 Rust nightly + rust-src
         uses: dtolnay/rust-toolchain@master
@@ -76,60 +54,69 @@ jobs:
       - name: 安装 cargo-mhgu-forge 1.5.0
         run: cargo install cargo-mhgu-forge --version 1.5.0
 
-      - name: 环境信息
+      - name: 下载 v1.4.32-Recomp 发布包（用于还原构建表）
         run: |
-          rustc --version
-          cargo --version
-          rustup toolchain list || true
-          arm-none-eabi-gcc --version | head -1
-          cargo forge --help | head -5 || true
+          set -euo pipefail
+          curl -L --retry 3 -o /tmp/release.zip "$RELEASE_ZIP"
+          ls -l /tmp/release.zip
 
-      - name: 对照包（未打补丁的 v0.3.105 重编译）
-        if: matrix.platform == 'Recomp'
+      - name: 还原构建表（attachment_data.h 等）
         run: |
-          cd integration
-          cargo forge build --release
-          cp mhw_ls_rebuild.nro ../pristine-v0.3.105.nro
-          sha256sum ../pristine-v0.3.105.nro
+          set -euo pipefail
+          cd enhanced
+          python tools/restore_build_inputs.py /tmp/release.zip
+          ls -l .cache .cache/mhw_ls_animation_port | head -20
 
-      - name: 应用 60FPS 登龙修复补丁
+      - name: 应用补丁（B 翻滚 + 诊断日志）
         env:
-          PATCH_B64: "ZGlmZiAtLWdpdCBhL2ludGVncmF0aW9uL2Mvd29ybGRfZm9sbG93LmluYyBiL2ludGVncmF0aW9uL2Mvd29ybGRfZm9sbG93LmluYwotLS0gYS9pbnRlZ3JhdGlvbi9jL3dvcmxkX2ZvbGxvdy5pbmMKKysrIGIvaW50ZWdyYXRpb24vYy93b3JsZF9mb2xsb3cuaW5jCkBAIC0xNSw5ICsxNSwxMyBAQAogc3RhdGljIGNvbnN0IHZvaWQgKndvcmxkX3dvdW5kX3BhcnRfdGFibGUodm9pZCAqKTsKIAogI2VuZGlmCiBzdGF0aWMgdW5zaWduZWQgd29ybGRfaGVsbV90aWVyOwotc3RhdGljIHVuc2lnbmVkIHdvcmxkX2hlbG1fY291bnQsd29ybGRfaGVsbV9oaXRfc2FtcGxlOworLyogVGhlIGJsYWRlIGNvbGxpZGVyIGtlZXBzIGl0cyBhdHRhY2sgSUQgdW50aWwgR1UncyBjb2xsaXNpb24gcGFzcyBhY3R1YWxseQorICogZGlzcGF0Y2hlcyBpdC4gUmVvcGVuaW5nIGl0IGV2ZXJ5IGZyYW1lIHJlc3RhcnRzIHRoZSBuYXRpdmUgc3RhcnQgZGVsYXksCisgKiBzbyBvbiA2MCBGUFMgYW5kIGFib3ZlIHRoZSBzZWdtZW50IG5ldmVyIHJlYWNoZXMgdGhlIGNvbGxpc2lvbiBwYXNzIGFuZAorICogbG9zZXMgaXRzIGRlbGF5ZWQgc2hlbGwuIFJlc2V0IG9ubHkgd2hlbiBhIG5ldyBIZWxtIHN0YXJ0cy4gKi8KK3N0YXRpYyB1bnNpZ25lZCB3b3JsZF9oZWxtX2NvdW50LHdvcmxkX2hlbG1faWRfdXNlZDsKIHN0YXRpYyB1bnNpZ25lZCB3b3JsZF9oZWxtX2VtaXR0ZWQsd29ybGRfaGVsbV9saW5lX2hpdDsKICNpZiBNTF9XT1JMRF9QUkVTRU5UQVRJT04KIHN0YXRpYyBmbG9hdCB3b3JsZF9oZWxtX2xhbmRlZCx3b3JsZF9oZWxtX3NvdW5kX3BvaW50WzNdOwogc3RhdGljIGZsb2F0IHdvcmxkX2hlbG1fYmxhZGVbMTZdOwpAQCAtMTA0LDggKzEwOCwxMSBAQAogICAgICAgICB3b3JsZF9vcmlnaW5hbF9tb25zdGVyX2RhbWFnZShtYW5hZ2VyLGF0dGFjayx0YXJnZXQscG9pbnQsdjEsdjIscGFydCxzaGFwZSk7CiAjZW5kaWYKICAgICAgICAgcmV0dXJuOwogICAgIH0KKyAgICAvKiBUaGUgbmF0aXZlIHBhc3MgcmVhY2hlZCB0aGlzIG93bmVkIGJsYWRlOiB0aGUgSUQgaGFzIHNlcnZlZCBpdHMgcHVycG9zZQorICAgICAqIGFuZCBtYXkgYmUgcmVpc3N1ZWQgZm9yIHRoZSBuZXh0IEhlbG0gY29udGFjdC4gKi8KKyAgICB3b3JsZF9oZWxtX2lkX3VzZWQ9MTsKICAgICB1bnNpZ25lZCB0eXBlPWJ5dGUoYXR0YWNrLDB4M2EpOwogICAgICoodW5zaWduZWQgY2hhciAqKSgodXB0cilhdHRhY2srMHgzYSk9MHg0MjsKICAgICAoKFdNb25zdGVyRGFtYWdlKShtYWluX2Jhc2UrMHgxNzEzNTApKShtYW5hZ2VyLGF0dGFjayx0YXJnZXQscG9pbnQsdjEsdjIscGFydCk7CiAgICAgKih1bnNpZ25lZCBjaGFyICopKCh1cHRyKWF0dGFjaysweDNhKT0odW5zaWduZWQgY2hhcil0eXBlOwpkaWZmIC0tZ2l0IGEvaW50ZWdyYXRpb24vYy93b3JsZF9hZGFwdGVyLmluYyBiL2ludGVncmF0aW9uL2Mvd29ybGRfYWRhcHRlci5pbmMKLS0tIGEvaW50ZWdyYXRpb24vYy93b3JsZF9hZGFwdGVyLmluYworKysgYi9pbnRlZ3JhdGlvbi9jL3dvcmxkX2FkYXB0ZXIuaW5jCkBAIC04NTMsMTAgKzg1MywxMyBAQAogICAgIHVuc2lnbmVkIGhlbG09ZS0+aGl0PT04MiYmKHdvcmxkLm1vdmU9PVdfRE9XTnx8d29ybGQubW92ZT09V19MQU5EKTsKICAgICAvKiBTb3VyY2UgQ09MIGxpbmdlcmluZyBmbGFnL2U0IGlzIGExLjUtc2ltdWxhdGlvbi1mcmFtZSBwZXItdGFyZ2V0CiAgICAgICogY29vbGRvd24gKDEyZDcxYjIgLT4xMmQ1MzcwIC0+MTJkZDU5YykuIEZyZXNoIG5hdGl2ZSBJRHMgYnlwYXNzIEdVJ3MKICAgICAgKiBvbmNlLXBlci1zd2luZyBsZWRnZXI7IHRoZSBwZXItdGFyZ2V0IHF1ZXJ5IGVuZm9yY2VzIHRoYXQgY29vbGRvd24uICovCi0gICAgaWYod29ybGRfaGl0PT1lLT5oaXQmJighaGVsbXx8d29ybGRfaGVsbV9oaXRfc2FtcGxlPT1zYW1wbGVfc2VxdWVuY2UpKXJldHVybjsKLSAgICBpZihoZWxtKXdvcmxkX2hlbG1faGl0X3NhbXBsZT1zYW1wbGVfc2VxdWVuY2U7CisgICAgLyogS2VlcCBhIHBlbmRpbmcgSGVsbSBJRCBsaXZlIHVudGlsIHRoZSBjb2xsaXNpb24gcGFzcyBkaXNwYXRjaGVzIGl0LgorICAgICAqIEEgcGVyLXNhbXBsZSByZW9wZW4gcmVzdGFydGVkIHRoZSBuYXRpdmUgc3RhcnQgZGVsYXkgYW5kIGRyb3BwZWQKKyAgICAgKiBzZWdtZW50cyBhdCA2MCBGUFMgYW5kIGFib3ZlLiAqLworICAgIGlmKHdvcmxkX2hpdD09ZS0+aGl0JiYoIWhlbG18fCF3b3JsZF9oZWxtX2lkX3VzZWQpKXJldHVybjsKKyAgICBpZihoZWxtKXdvcmxkX2hlbG1faWRfdXNlZD0wOwogICAgIHdvcmxkX2Nsb3NlX2hpdChhKTt3b3JsZF9oaXQ9ZS0+aGl0OwogICAgIGlmKGUtPmhpdDwwfHwoaGVsbSYmd29ybGRfaGVsbV9jb3VudD49NykpcmV0dXJuOwogICAgIGNvbnN0IFdIaXQgKmhpdD0wOwogICAgIGZvcih1bnNpZ25lZCBpPTA7aTxzaXplb2Yod29ybGRfaGl0cykvc2l6ZW9mKCp3b3JsZF9oaXRzKTsrK2kpCkBAIC0xMTAwLDkgKzExMDMsOSBAQAogI2VuZGlmCiAjZW5kaWYKICAgICAgICAgaWYoZC5tb3ZlPT1XX1JJU0UpewogICAgICAgICAgICAgd29ybGRfaGVsbV90aWVyPXdvcmxkLnJhbms7Ci0gICAgICAgICAgICB3b3JsZF9oZWxtX2NvdW50PXdvcmxkX2hlbG1faGl0X3NhbXBsZT13b3JsZF9oZWxtX2VtaXR0ZWQ9MDsKKyAgICAgICAgICAgIHdvcmxkX2hlbG1fY291bnQ9d29ybGRfaGVsbV9lbWl0dGVkPTA7d29ybGRfaGVsbV9pZF91c2VkPTA7CiAgICAgICAgICAgICB3b3JsZF9oZWxtX2xpbmVfaGl0PTA7CiAgICAgICAgICAgICBmb3IodW5zaWduZWQgaT0wO2k8NzsrK2kpe3dvcmxkX2ZvbGxvd1tpXS5saXZlPTA7d29ybGRfZm9sbG93W2ldLnJlbWFpbmluZz0wO30KICAgICAgICAgICAgIGZvcih1bnNpZ25lZCBpPTA7aTwxMDsrK2kpd29ybGRfcHJpbWFyeV9jb29sZG93bltpXS50YXJnZXQ9MDsKICAgICAgICAgICAgIHdvcmxkX3Jpc2VfZHg9cmVhbChhLDB4MzA0MCktcmVhbChhLDB4NDApOwo="
+          PATCH_B64: "ZGlmZiAtLWdpdCBhLzAxX3BsdWdpbnMvbWh3X2xzX3JlYnVpbGQvYy93b3JsZF9jb21tYW5kX2RyaXZlci5pbmMgYi8wMV9wbHVnaW5zL21od19sc19yZWJ1aWxkL2Mvd29ybGRfY29tbWFuZF9kcml2ZXIuaW5jCi0tLSBhLzAxX3BsdWdpbnMvbWh3X2xzX3JlYnVpbGQvYy93b3JsZF9jb21tYW5kX2RyaXZlci5pbmMKKysrIGIvMDFfcGx1Z2lucy9taHdfbHNfcmVidWlsZC9jL3dvcmxkX2NvbW1hbmRfZHJpdmVyLmluYwpAQCAtNDA4LDggKzQwOCwxMSBAQAogICAgICAgICB9ZWxzZXsKICAgICAgICAgICAgIGlmKHdfY29udHJvbHNfcXVlcnkoJnMtPmNvbnRyb2xzLDM5LDEsMCkpcmV0dXJuIGVudGVyKHMsbyxXX0JJRyxNTF9SKTsKICAgICAgICAgICAgIGlmKHdfY29udHJvbHNfcXVlcnkoJnMtPmNvbnRyb2xzLDI1LDEsMCkpcmV0dXJuIGVudGVyKHMsbyxXX1NNQUxMLE1MX1gpOwogICAgICAgICB9CisgICAgICAgIC8qIEIgbGVhdmVzIHRoZSBzaGVhdGhlIHN0YW5jZSBhcyBhIG5vcm1hbCBldmFkZS4gUitCIHN0YXlzIHRoZQorICAgICAgICAgKiBzaGVhdGhlIGNob3JkLCBzbyBlbnRlcmluZyB0aGUgc3RhbmNlIGl0c2VsZiBjYW4gbmV2ZXIgcm9sbC4gKi8KKyAgICAgICAgaWYoKGItPmhlbGQmTUxfQikmJiEoYi0+aGVsZCZNTF9SKSlyZXR1cm4gd29ybGRfcmVjb3Zlcnlfcm9sbChzLGIpOwogICAgICAgICBpZihzLT5ob2xkX3NlY29uZHM+PTMuNWYpcmV0dXJuIGVudGVyKHMsbyxXX1NIRUFUSEVfRU5ELDApOwogICAgICAgICByZXR1cm4gKFdEZWNpc2lvbil7MH07CiAgICAgfQogICAgIGlmKHMtPm1vdmU9PVdfVEhSVVNUJiZzLT5oaXRfc3VjY2VzcyYmby0+cmFuaz49MSlyZXR1cm4gZW50ZXIocyxvLFdfUklTRSwwKTsKZGlmZiAtLWdpdCBhLzAxX3BsdWdpbnMvbWh3X2xzX3JlYnVpbGQvYy93b3JsZF9hcnRfYm9va3MuaW5jIGIvMDFfcGx1Z2lucy9taHdfbHNfcmVidWlsZC9jL3dvcmxkX2FydF9ib29rcy5pbmMKLS0tIGEvMDFfcGx1Z2lucy9taHdfbHNfcmVidWlsZC9jL3dvcmxkX2FydF9ib29rcy5pbmMKKysrIGIvMDFfcGx1Z2lucy9taHdfbHNfcmVidWlsZC9jL3dvcmxkX2FydF9ib29rcy5pbmMKQEAgLTE1NCw4ICsxNTQsMTAgQEAKICAgICAgICAgKCh2b2lkICgqKSh2b2lkICosdm9pZCAqLHVuc2lnbmVkKSkobWFpbl9iYXNlKzB4Mjg1ZmQ0KSkoYSwwLGkpOwogICAgICAgICBhcnRfZ2F1Z2VzKGEpWzMraV09MDsKICAgICB9CiAgICAgYXJ0X25hdGl2ZV9iaW5kKGEpOworICAgIGxvZ19ldmVudCgiYXJ0X2JpbmQiLGFydF9zZXNzaW9uLmFjdGl2ZSxhcnRfZW5jb2RlKGFydF9zZXNzaW9uLmJvb2tzW2FydF9zZXNzaW9uLmFjdGl2ZV0pLAorICAgICAgICAgICAgICAodW5zaWduZWQpKHVpbnRwdHJfdClhLCh1bnNpZ25lZClhcnRfZ3JvdXAuY291bnQpOwogfQogc3RhdGljIHVuc2lnbmVkIHdvcmxkX2FydF9yZWFkeSh2b2lkICphKQogewogICAgIHVpbnRwdHJfdCBlcT13b3JkKGEsMHgxM2M0KTsKQEAgLTE2OCw4ICsxNzAsMTAgQEAKIHsKICAgICB1aW50cHRyX3QgZXE9d29yZChhLDB4MTNjNCk7CiAgICAgYXJ0X3Nlc3Npb249KEFydFNlc3Npb24pey5hY3Rvcj1hLC5lcXVpcG1lbnQ9ZXF9OwogICAgIGZvcih1bnNpZ25lZCBpPTA7aTwyOysraSlhcnRfc2Vzc2lvbi5ib29rc1tpXT1hcnRfbG9hZChhcnRfY2hhcmFjdGVyKCksaSxlcSk7CisgICAgbG9nX2V2ZW50KCJhcnRfbG9hZCIsYXJ0X2VuY29kZShhcnRfc2Vzc2lvbi5ib29rc1swXSksYXJ0X2VuY29kZShhcnRfc2Vzc2lvbi5ib29rc1sxXSksCisgICAgICAgICAgICAgICh1bnNpZ25lZCkodWludHB0cl90KWVxLGFydF9jaGFyYWN0ZXIoKSk7CiAgICAgYXJ0X2JpbmRfcGFnZShhKTsKICAgICBmb3IodW5zaWduZWQgaT0wO2k8QVJUX1NMT1RTOysraSl7CiAgICAgICAgIGludDE2X3QgKmc9YXJ0X2dhdWdlcyhhKTsKICAgICAgICAgaWYoZ1tpXT5nWzMraV0pZ1tpXT1nWzMraV07CkBAIC0yNjQsOCArMjY4LDEwIEBACiAgICAgICAgIHVpbnRwdHJfdCBjaGlsZD13b3JkKHVpLDB4NGMrNCppKTsKICAgICAgICAgYXJ0X2dyb3VwLmNoaWxkW2ldPWNoaWxkOwogICAgICAgICBpZihjaGlsZCYmIWJ5dGUoKHZvaWQgKiljaGlsZCwweGU1KSkrK2FydF9ncm91cC5jb3VudDsKICAgICB9CisgICAgbG9nX2V2ZW50KCJhcnRfZ3JvdXAiLCh1bnNpZ25lZCkodWludHB0cl90KXVpLCh1bnNpZ25lZClhcnRfZ3JvdXAuY291bnQsCisgICAgICAgICAgICAgICh1bnNpZ25lZCkodWludHB0cl90KWFydF9ncm91cC5jaGlsZFswXSwodW5zaWduZWQpKHVpbnRwdHJfdClhcnRfZ3JvdXAuY2hpbGRbMV0pOwogICAgIHJldHVybiByZXN1bHQ7CiB9CiBzdGF0aWMgdTMyIGFydF9odWQodm9pZCAqdWksdTMyIGIsdTMyIGMsdTMyIGQpCiB7CkBAIC0zMDUsOCArMzExLDkgQEAKICAgICAgICAgICAgIGlmKHdhc19lbXB0eSYmY2hvaWNlKQogICAgICAgICAgICAgICAgICgoTmF0aXZlQ2FsbCkobWFpbl9iYXNlKzB4NTZlNTI4KSkodWksd29yZCh1aSwweGMwKSwxLDApOwogICAgICAgICAgICAgaWYocmFuazwzfHxzbG90PT1kZXNpcmVkKSpzZWxlY3Rpb249cHJldmlvdXM7CiAgICAgICAgIH0KKyAgICAgICAgbG9nX2V2ZW50KCJhcnRfaHVkX3Nsb3QiLHNsb3R8KHJhbms8PDgpLGRlc2lyZWR8KGNvdW50PDw4KSxjaG9pY2UsKHVuc2lnbmVkKSh1aW50cHRyX3QpdWkpOwogICAgICAgICBhcnRfc2Vzc2lvbi5odWRbcmFua10ud2lkZ2V0PXVpOwogICAgICAgICBhcnRfc2Vzc2lvbi5odWRbcmFua10uY2hvaWNlPWNob2ljZTsKICAgICB9CiAgICAgcmV0dXJuIGFydF9uYXRpdmVfaHVkKHVpLGIsYyxkKTsK"
         run: |
           set -euo pipefail
-          printf '%s' "$PATCH_B64" | base64 -d > /tmp/helm-fix.patch
-          git apply --verbose /tmp/helm-fix.patch
-          echo '--- 改动 ---'
-          git --no-pager diff --stat
-          grep -n 'world_helm_id_used' integration/c/world_adapter.inc integration/c/world_follow.inc
+          printf '%s' "$PATCH_B64" | base64 -d > /tmp/rise-fix.patch
+          cd enhanced
+          git apply --verbose /tmp/rise-fix.patch
+          grep -n 'world_recovery_roll(s,b)' 01_plugins/mhw_ls_rebuild/c/world_command_driver.inc | head -5
+          grep -n 'art_hud_slot' 01_plugins/mhw_ls_rebuild/c/world_art_books.inc
 
-      - name: 编译修复版
+      - name: 编译
         run: |
           set -euo pipefail
-          cd integration
+          cd enhanced/01_plugins/mhw_ls_rebuild
           cargo forge build --release
           ls -l mhw_ls_rebuild.nro
           sha256sum mhw_ls_rebuild.nro
-          od -An -tx1 -N16 mhw_ls_rebuild.nro
+          cd ../..
+          python tools/check_relocations.py 01_plugins/mhw_ls_rebuild/mhw_ls_rebuild.nro
+
+      - name: 发布到分支 builds-Rise
+        run: |
+          set -euo pipefail
+          NRO=mhw_ls_rebuild-Rise-fix.nro
+          PUB=/tmp/publish
+          rm -rf "$PUB" && mkdir -p "$PUB"
+          cp "$GITHUB_WORKSPACE/enhanced/01_plugins/mhw_ls_rebuild/mhw_ls_rebuild.nro" "$PUB/$NRO"
+          cd "$PUB"
+          git init -q -b builds-Rise
+          git add "$NRO"
+          git -c user.name="rise-fix-ci" -c user.email="actions@users.noreply.github.com" commit -q -m "build ${{ github.sha }}"
+          git push --force -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/builds-Rise"
+          echo "发布完成：builds-Rise/$NRO"
 
       - name: 汇总
         run: |
           {
-            echo "## ${{ matrix.platform }} 构建完成"
-            echo ''
+            echo "## 构建完成"
+            echo ""
+            echo "https://github.com/${{ github.repository }}/blob/builds-Rise/mhw_ls_rebuild-Rise-fix.nro"
+            echo ""
             echo '```'
-            sha256sum integration/mhw_ls_rebuild.nro
+            sha256sum "$GITHUB_WORKSPACE/enhanced/01_plugins/mhw_ls_rebuild/mhw_ls_rebuild.nro"
             echo '```'
-            echo ''
-            echo '下载 Artifact：`mhw_ls_rebuild-${{ matrix.platform }}`，解压后把 `mhw_ls_rebuild.nro` 覆盖到'
-            echo '`romfs/nativeNX/plugins/mhw_ls_rebuild.nro`（先备份原文件）。'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 上传 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mhw_ls_rebuild-${{ matrix.platform }}
-          path: |
-            integration/mhw_ls_rebuild.nro
-            pristine-v0.3.105.nro
+          name: mhw_ls_rebuild-Rise-fix
+          path: enhanced/01_plugins/mhw_ls_rebuild/mhw_ls_rebuild.nro
           if-no-files-found: error
