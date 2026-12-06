@@ -1,0 +1,135 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# 荒野太刀 v0.3.105 · 60 FPS 登龙丢伤害 — 云端编译
+#
+# 放进任意 GitHub 仓库的 .github/workflows/build.yml，Actions 会自动：
+#   1) 从上游 zeta233/MHGU-Wilds-Long-Sword 拉取 tag v0.3.105（与你手上的 nro 同源）
+#   2) 打上 60FPS 登龙修复补丁
+#   3) 用 Rust nightly + ARM GCC 编译出 mhw_ls_rebuild.nro
+# 本地不需要安装任何编译环境。
+# ─────────────────────────────────────────────────────────────────────────────
+name: build-helm-60fps-fix
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/zeta233/MHGU-Wilds-Long-Sword
+  TAG: v0.3.105
+  # 作者 BUILD.md 验证过的 nightly；固定下来避免新版 nightly 破坏旧 target spec
+  RUSTUP_TOOLCHAIN: nightly-2026-10-24
+  CARGO_TERM_COLOR: always
+  # v0.3.105 的构建开关（与作者 scripts/build.ps1 一致）
+  ML_WORLD_COMBAT: "1"
+  ML_WORLD_INPUT_VM: "1"
+  ML_WORLD_PRESENTATION: "1"
+  ML_WILDS_MOVES: "1"
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Recomp        # Windows MHGU Recomp
+            runtime: "1"
+          - platform: Android       # Android Recomp
+            runtime: android
+          - platform: Switch        # Switch Atmosphère / Eden
+            runtime: "0"
+    env:
+      ML_RECOMP_RUNTIME: ${{ matrix.runtime }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 拉取上游 v0.3.105 源码
+        run: |
+          set -euo pipefail
+          git remote add upstream "$UPSTREAM" 2>/dev/null || true
+          git fetch --depth 1 upstream "refs/tags/$TAG"
+          git checkout --force FETCH_HEAD
+          echo "HEAD: $(git rev-parse HEAD)"
+          git --no-pager log -1 --format='%H %s'
+          test -f integration/Cargo.toml
+          grep -n 'mhgu-forge' integration/Cargo.toml
+
+      - name: 安装 Rust nightly + rust-src
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-10-24
+          components: rust-src
+
+      - name: 安装 ARM GNU 交叉工具链
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+          arm-none-eabi-gcc --version | head -1
+
+      - name: 安装 cargo-mhgu-forge 1.5.0
+        run: cargo install cargo-mhgu-forge --version 1.5.0
+
+      - name: 环境信息
+        run: |
+          rustc --version
+          cargo --version
+          rustup toolchain list || true
+          arm-none-eabi-gcc --version | head -1
+          cargo forge --help | head -5 || true
+
+      - name: 对照包（未打补丁的 v0.3.105 重编译）
+        if: matrix.platform == 'Recomp'
+        run: |
+          cd integration
+          cargo forge build --release
+          cp mhw_ls_rebuild.nro ../pristine-v0.3.105.nro
+          sha256sum ../pristine-v0.3.105.nro
+
+      - name: 应用 60FPS 登龙修复补丁
+        env:
+          PATCH_B64: "ZGlmZiAtLWdpdCBhL2ludGVncmF0aW9uL2Mvd29ybGRfZm9sbG93LmluYyBiL2ludGVncmF0aW9uL2Mvd29ybGRfZm9sbG93LmluYwotLS0gYS9pbnRlZ3JhdGlvbi9jL3dvcmxkX2ZvbGxvdy5pbmMKKysrIGIvaW50ZWdyYXRpb24vYy93b3JsZF9mb2xsb3cuaW5jCkBAIC0xNSw5ICsxNSwxMyBAQAogc3RhdGljIGNvbnN0IHZvaWQgKndvcmxkX3dvdW5kX3BhcnRfdGFibGUodm9pZCAqKTsKIAogI2VuZGlmCiBzdGF0aWMgdW5zaWduZWQgd29ybGRfaGVsbV90aWVyOwotc3RhdGljIHVuc2lnbmVkIHdvcmxkX2hlbG1fY291bnQsd29ybGRfaGVsbV9oaXRfc2FtcGxlOworLyogVGhlIGJsYWRlIGNvbGxpZGVyIGtlZXBzIGl0cyBhdHRhY2sgSUQgdW50aWwgR1UncyBjb2xsaXNpb24gcGFzcyBhY3R1YWxseQorICogZGlzcGF0Y2hlcyBpdC4gUmVvcGVuaW5nIGl0IGV2ZXJ5IGZyYW1lIHJlc3RhcnRzIHRoZSBuYXRpdmUgc3RhcnQgZGVsYXksCisgKiBzbyBvbiA2MCBGUFMgYW5kIGFib3ZlIHRoZSBzZWdtZW50IG5ldmVyIHJlYWNoZXMgdGhlIGNvbGxpc2lvbiBwYXNzIGFuZAorICogbG9zZXMgaXRzIGRlbGF5ZWQgc2hlbGwuIFJlc2V0IG9ubHkgd2hlbiBhIG5ldyBIZWxtIHN0YXJ0cy4gKi8KK3N0YXRpYyB1bnNpZ25lZCB3b3JsZF9oZWxtX2NvdW50LHdvcmxkX2hlbG1faWRfdXNlZDsKIHN0YXRpYyB1bnNpZ25lZCB3b3JsZF9oZWxtX2VtaXR0ZWQsd29ybGRfaGVsbV9saW5lX2hpdDsKICNpZiBNTF9XT1JMRF9QUkVTRU5UQVRJT04KIHN0YXRpYyBmbG9hdCB3b3JsZF9oZWxtX2xhbmRlZCx3b3JsZF9oZWxtX3NvdW5kX3BvaW50WzNdOwogc3RhdGljIGZsb2F0IHdvcmxkX2hlbG1fYmxhZGVbMTZdOwpAQCAtMTA0LDggKzEwOCwxMSBAQAogICAgICAgICB3b3JsZF9vcmlnaW5hbF9tb25zdGVyX2RhbWFnZShtYW5hZ2VyLGF0dGFjayx0YXJnZXQscG9pbnQsdjEsdjIscGFydCxzaGFwZSk7CiAjZW5kaWYKICAgICAgICAgcmV0dXJuOwogICAgIH0KKyAgICAvKiBUaGUgbmF0aXZlIHBhc3MgcmVhY2hlZCB0aGlzIG93bmVkIGJsYWRlOiB0aGUgSUQgaGFzIHNlcnZlZCBpdHMgcHVycG9zZQorICAgICAqIGFuZCBtYXkgYmUgcmVpc3N1ZWQgZm9yIHRoZSBuZXh0IEhlbG0gY29udGFjdC4gKi8KKyAgICB3b3JsZF9oZWxtX2lkX3VzZWQ9MTsKICAgICB1bnNpZ25lZCB0eXBlPWJ5dGUoYXR0YWNrLDB4M2EpOwogICAgICoodW5zaWduZWQgY2hhciAqKSgodXB0cilhdHRhY2srMHgzYSk9MHg0MjsKICAgICAoKFdNb25zdGVyRGFtYWdlKShtYWluX2Jhc2UrMHgxNzEzNTApKShtYW5hZ2VyLGF0dGFjayx0YXJnZXQscG9pbnQsdjEsdjIscGFydCk7CiAgICAgKih1bnNpZ25lZCBjaGFyICopKCh1cHRyKWF0dGFjaysweDNhKT0odW5zaWduZWQgY2hhcil0eXBlOwpkaWZmIC0tZ2l0IGEvaW50ZWdyYXRpb24vYy93b3JsZF9hZGFwdGVyLmluYyBiL2ludGVncmF0aW9uL2Mvd29ybGRfYWRhcHRlci5pbmMKLS0tIGEvaW50ZWdyYXRpb24vYy93b3JsZF9hZGFwdGVyLmluYworKysgYi9pbnRlZ3JhdGlvbi9jL3dvcmxkX2FkYXB0ZXIuaW5jCkBAIC04NTMsMTAgKzg1MywxMyBAQAogICAgIHVuc2lnbmVkIGhlbG09ZS0+aGl0PT04MiYmKHdvcmxkLm1vdmU9PVdfRE9XTnx8d29ybGQubW92ZT09V19MQU5EKTsKICAgICAvKiBTb3VyY2UgQ09MIGxpbmdlcmluZyBmbGFnL2U0IGlzIGExLjUtc2ltdWxhdGlvbi1mcmFtZSBwZXItdGFyZ2V0CiAgICAgICogY29vbGRvd24gKDEyZDcxYjIgLT4xMmQ1MzcwIC0+MTJkZDU5YykuIEZyZXNoIG5hdGl2ZSBJRHMgYnlwYXNzIEdVJ3MKICAgICAgKiBvbmNlLXBlci1zd2luZyBsZWRnZXI7IHRoZSBwZXItdGFyZ2V0IHF1ZXJ5IGVuZm9yY2VzIHRoYXQgY29vbGRvd24uICovCi0gICAgaWYod29ybGRfaGl0PT1lLT5oaXQmJighaGVsbXx8d29ybGRfaGVsbV9oaXRfc2FtcGxlPT1zYW1wbGVfc2VxdWVuY2UpKXJldHVybjsKLSAgICBpZihoZWxtKXdvcmxkX2hlbG1faGl0X3NhbXBsZT1zYW1wbGVfc2VxdWVuY2U7CisgICAgLyogS2VlcCBhIHBlbmRpbmcgSGVsbSBJRCBsaXZlIHVudGlsIHRoZSBjb2xsaXNpb24gcGFzcyBkaXNwYXRjaGVzIGl0LgorICAgICAqIEEgcGVyLXNhbXBsZSByZW9wZW4gcmVzdGFydGVkIHRoZSBuYXRpdmUgc3RhcnQgZGVsYXkgYW5kIGRyb3BwZWQKKyAgICAgKiBzZWdtZW50cyBhdCA2MCBGUFMgYW5kIGFib3ZlLiAqLworICAgIGlmKHdvcmxkX2hpdD09ZS0+aGl0JiYoIWhlbG18fCF3b3JsZF9oZWxtX2lkX3VzZWQpKXJldHVybjsKKyAgICBpZihoZWxtKXdvcmxkX2hlbG1faWRfdXNlZD0wOwogICAgIHdvcmxkX2Nsb3NlX2hpdChhKTt3b3JsZF9oaXQ9ZS0+aGl0OwogICAgIGlmKGUtPmhpdDwwfHwoaGVsbSYmd29ybGRfaGVsbV9jb3VudD49NykpcmV0dXJuOwogICAgIGNvbnN0IFdIaXQgKmhpdD0wOwogICAgIGZvcih1bnNpZ25lZCBpPTA7aTxzaXplb2Yod29ybGRfaGl0cykvc2l6ZW9mKCp3b3JsZF9oaXRzKTsrK2kpCkBAIC0xMTAwLDkgKzExMDMsOSBAQAogI2VuZGlmCiAjZW5kaWYKICAgICAgICAgaWYoZC5tb3ZlPT1XX1JJU0UpewogICAgICAgICAgICAgd29ybGRfaGVsbV90aWVyPXdvcmxkLnJhbms7Ci0gICAgICAgICAgICB3b3JsZF9oZWxtX2NvdW50PXdvcmxkX2hlbG1faGl0X3NhbXBsZT13b3JsZF9oZWxtX2VtaXR0ZWQ9MDsKKyAgICAgICAgICAgIHdvcmxkX2hlbG1fY291bnQ9d29ybGRfaGVsbV9lbWl0dGVkPTA7d29ybGRfaGVsbV9pZF91c2VkPTA7CiAgICAgICAgICAgICB3b3JsZF9oZWxtX2xpbmVfaGl0PTA7CiAgICAgICAgICAgICBmb3IodW5zaWduZWQgaT0wO2k8NzsrK2kpe3dvcmxkX2ZvbGxvd1tpXS5saXZlPTA7d29ybGRfZm9sbG93W2ldLnJlbWFpbmluZz0wO30KICAgICAgICAgICAgIGZvcih1bnNpZ25lZCBpPTA7aTwxMDsrK2kpd29ybGRfcHJpbWFyeV9jb29sZG93bltpXS50YXJnZXQ9MDsKICAgICAgICAgICAgIHdvcmxkX3Jpc2VfZHg9cmVhbChhLDB4MzA0MCktcmVhbChhLDB4NDApOwo="
+        run: |
+          set -euo pipefail
+          printf '%s' "$PATCH_B64" | base64 -d > /tmp/helm-fix.patch
+          git apply --verbose /tmp/helm-fix.patch
+          echo '--- 改动 ---'
+          git --no-pager diff --stat
+          grep -n 'world_helm_id_used' integration/c/world_adapter.inc integration/c/world_follow.inc
+
+      - name: 编译修复版
+        run: |
+          set -euo pipefail
+          cd integration
+          cargo forge build --release
+          ls -l mhw_ls_rebuild.nro
+          sha256sum mhw_ls_rebuild.nro
+          od -An -tx1 -N16 mhw_ls_rebuild.nro
+
+      - name: 汇总
+        run: |
+          {
+            echo "## ${{ matrix.platform }} 构建完成"
+            echo ''
+            echo '```'
+            sha256sum integration/mhw_ls_rebuild.nro
+            echo '```'
+            echo ''
+            echo '下载 Artifact：`mhw_ls_rebuild-${{ matrix.platform }}`，解压后把 `mhw_ls_rebuild.nro` 覆盖到'
+            echo '`romfs/nativeNX/plugins/mhw_ls_rebuild.nro`（先备份原文件）。'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mhw_ls_rebuild-${{ matrix.platform }}
+          path: |
+            integration/mhw_ls_rebuild.nro
+            pristine-v0.3.105.nro
+          if-no-files-found: error
